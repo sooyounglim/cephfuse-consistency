@@ -1,4 +1,12 @@
-# Ceph v19.2.7 + consistency-monitor Build Guide
+# Measuring client-observable consistency of ceph-fuse
+
+> **Main project repository:** https://github.com/GuTaoZi/cephfuse-consistency. The checker, the testbed, the other patches, the recorded data and the report (`CS7610_Final_Report.pdf`) are there.
+> 
+
+This repository is part of the CS7610 (Foundations of Distributed Systems) final project
+*Measuring Client-Observable Consistency of Distributed Userspace File Systems*. It contains the Ceph v19.2.7 source tree with the consistency-monitor patch applied: a log-only monitor for the ceph-fuse client that checks I0, I1, I1-async and I2. The guide below explains how to build `ceph-fuse` and `libceph-common` from this tree.
+
+## Ceph v19.2.7 + consistency-monitor Build Guide
 
 This directory (`ceph-19.2.7/`) already has `consistency-monitor.diff` applied.
 This document describes what was applied, how it was verified, and how to build `ceph-fuse` and `libceph-common` from this tree.
@@ -9,7 +17,7 @@ This document describes what was applied, how it was verified, and how to build 
 
 ---
 
-## 1. What this tree contains
+### 1. What this tree contains
 
 `consistency-monitor.diff` (all of I0, I1, I1-async, and I2) was applied to the pristine v19.2.7 source with `patch -p1` (no offset, no fuzz).
 `consistency-monitor-i0-delta.diff` (I0 only) is **already included** in this full patch. Do not apply it separately; its hunks will conflict.
@@ -22,7 +30,7 @@ The delta patch is only used to update a tree that contains the first version (I
 | `src/client/Inode.h` | +13 |
 | `src/common/options/mds-client.yaml.in` | +13 (new option `client_debug_consistency_monitor`) |
 
-### Verification results
+#### Verification results
 
 | Check | Result |
 | --- | --- |
@@ -32,6 +40,7 @@ The delta patch is only used to update a tree that contains the first version (I
 | The 4 files in **this tree** ↔ `code/patched/monitor-only` | Identical |
 
 > The hunk boundaries of the regenerated full diff differ slightly from the provided file. This is because macOS `diff` and GNU `diff` align the same change differently; the resulting patched files are identical.
+> 
 
 This tree is the **monitor-only** configuration. It does not include the fc-revoke patch (see Section 8).
 
@@ -45,8 +54,9 @@ a9971abf59b7015a1e62dc14b9f8ae76566190c2e1178b5725292653052c04d0  src/common/opt
 ```
 
 > According to the patch notes (`./consistency-monitor.md`), **the version that includes I0 has never been compiled.** Be sure to go through the checks in Section 6.
+> 
 
-### Checking whether the patch is applied / reverting it (from this directory)
+#### Checking whether the patch is applied / reverting it (from this directory)
 
 ```bash
 grep -c "consistency-monitor" src/client/Client.cc
@@ -60,7 +70,7 @@ If the second command finishes without errors, the patch is applied exactly as p
 
 ---
 
-## 2. Important: this directory does not build as-is
+### 2. Important: this directory does not build as-is
 
 This tree was downloaded as a GitHub "Source code" archive, so the following are missing:
 
@@ -75,20 +85,20 @@ A (mixed) `git reset` only moves the index to the v19.2.7 tag and does not touch
 
 ---
 
-## 3. Prerequisites
+### 3. Prerequisites
 
 - **Docker.**
 - **Architecture.** The build output matches the container's architecture. On an Apple Silicon Mac you will get arm64 (aarch64) binaries.
-  If the testbed runs on an x86_64 Linux server, build on that server (or another x86_64 Linux host). Emulation with `--platform linux/amd64` also works but is very slow.
+If the testbed runs on an x86_64 Linux server, build on that server (or another x86_64 Linux host). Emulation with `--platform linux/amd64` also works but is very slow.
 - **Disk.** At least 20 GB of free space is recommended (source, submodules, Boost, and the build directory).
 - **Memory.** A single C++ compile job can use several GB. If you use Docker Desktop, increase its memory allocation; if memory is still insufficient, lower the `-j` value.
 - **Network.** You need access to GitHub (submodules) and to the Boost source download (fetched by cmake during the build).
 
 ---
 
-## 4. Preparing the build container
+### 4. Preparing the build container
 
-### 4.1 Start the container (host)
+#### 4.1 Start the container (host)
 
 ```bash
 docker volume create cephmon-build
@@ -98,7 +108,7 @@ docker volume create cephmon-build
 docker run -d --name cephmon-builder --entrypoint sleep -v cephmon-build:/build quay.io/ceph/ceph:v19.2.7 infinity
 ```
 
-### 4.2 Copy this tree into the container volume (host)
+#### 4.2 Copy this tree into the container volume (host)
 
 Run these commands from the `PR5` directory. The local `.git` directory, IDE files (`.idea`, `cmake-build-debug`), `src.zip`, and macOS metadata are excluded. Excluding `.git` matters: step 4.3 creates a fresh git repository that points to the upstream Ceph remote.
 
@@ -118,7 +128,7 @@ COPYFILE_DISABLE=1 tar -C ceph-19.2.7 --no-mac-metadata --no-xattrs \
 
 Extracting with `--no-same-owner` makes the container's root user the owner of the files, which prevents git's "dubious ownership" error in the next step.
 
-### 4.3 Convert to a git checkout and populate the submodules (inside the container)
+#### 4.3 Convert to a git checkout and populate the submodules (inside the container)
 
 ```bash
 docker exec -it cephmon-builder bash
@@ -130,7 +140,7 @@ All subsequent commands are run inside the container.
 command -v git || dnf install -y git
 cd /build/ceph
 git init -q
-git remote add origin https://github.com/ceph/ceph.git
+git remote add origin <https://github.com/ceph/ceph.git>
 git fetch --depth 1 origin tag v19.2.7
 git reset -q v19.2.7
 git status --short --untracked-files=no
@@ -145,7 +155,7 @@ The output of the final `git status` must be exactly the following four lines:
  M src/common/options/mds-client.yaml.in
 ```
 
-If any other file shows up as ` M` or ` D`, see Section 9. Next, fetch the submodules and verify the patched files.
+If any other file shows up as  `M` or  `D`, see Section 9. Next, fetch the submodules and verify the patched files.
 
 ```bash
 git submodule update --init --recursive --depth 1 --jobs 8
@@ -157,9 +167,9 @@ sha256sum src/client/Client.cc src/client/Client.h src/client/Inode.h src/common
 
 ---
 
-## 5. Installing dependencies and building (inside the container)
+### 5. Installing dependencies and building (inside the container)
 
-### 5.1 Dependencies
+#### 5.1 Dependencies
 
 ```bash
 dnf install -y dnf-plugins-core epel-release
@@ -174,7 +184,7 @@ dnf install -y fuse-devel patchelf
 rpm -q fuse3-devel && dnf remove -y fuse3-devel
 ```
 
-### 5.2 Configure
+#### 5.2 Configure
 
 The options are the same as in `repos/CS7610_Project_Proposal/testbed/patches/fc-revoke/build.sh`.
 `do_cmake.sh` refuses to run if `build/` already exists, so delete it first.
@@ -197,7 +207,7 @@ grep -E '^(WITH_FUSE|FUSE_LIBRARIES|FUSE_INCLUDE_DIR)' build/CMakeCache.txt
 
 `WITH_FUSE:BOOL=ON` must be set, and `FUSE_LIBRARIES` must point to `.../libfuse.so`, not `libfuse3.so`.
 
-### 5.3 Build
+#### 5.3 Build
 
 The new option modifies the option table in `libceph-common`, so build both targets.
 
@@ -209,7 +219,7 @@ If the compiler is killed because it ran out of memory (`c++: fatal error: Kille
 
 ---
 
-## 6. Verifying the build output (inside the container)
+### 6. Verifying the build output (inside the container)
 
 ```bash
 ldd build/bin/ceph-fuse | grep -i fuse
@@ -224,7 +234,7 @@ Expected results:
 
 ---
 
-## 7. Packaging as a testbed image (optional)
+### 7. Packaging as a testbed image (optional)
 
 This follows the same approach as the fc-revoke image.
 Running the patched `ceph-fuse` against the release `/usr/lib64/ceph/libceph-common.so.2` causes a segfault at startup due to an ABI mismatch (`Objecter::OSDSession()`).
@@ -272,9 +282,10 @@ docker run --rm --entrypoint bash cephfuse-testbed/ceph:v19.2.7-monitor-i0 -c 'l
 The output should show `libceph-common.so.2 => /usr/lib64/ceph-patched/libceph-common.so.2` and `libfuse.so.2`.
 
 > Why the tag is `v19.2.7-monitor-i0`: the existing `v19.2.7-monitor` image is the first version without I0, and all results so far were produced with that image. If it is acceptable to overwrite it, you may use `v19.2.7-monitor` instead.
-> Do not run `tb build` with this tag.
+Do not run `tb build` with this tag.
+> 
 
-### Running
+#### Running
 
 Bring up the testbed as a separate cluster:
 
@@ -297,7 +308,7 @@ For the monitor to work, `fuse_use_invalidate_cb=true` and `fuse_disable_pagecac
 
 ---
 
-## 8. Building the fc-revoke + monitor configuration
+### 8. Building the fc-revoke + monitor configuration
 
 After step 4.3, apply the fc-revoke patch on top. The result is identical to `code/patched/fc-revoke+monitor` (verified). On the host:
 
@@ -315,7 +326,7 @@ This directory (`ceph-19.2.7/`) itself remains the monitor-only configuration.
 
 ---
 
-## 9. Troubleshooting
+### 9. Troubleshooting
 
 | Symptom | Cause / Fix |
 | --- | --- |
@@ -332,7 +343,7 @@ This directory (`ceph-19.2.7/`) itself remains the monitor-only configuration.
 
 ---
 
-## 10. Rebuilding after modifying the source
+### 10. Rebuilding after modifying the source
 
 If you edit files in this directory on the host, copy only the changed files into the container and rebuild. For example:
 
