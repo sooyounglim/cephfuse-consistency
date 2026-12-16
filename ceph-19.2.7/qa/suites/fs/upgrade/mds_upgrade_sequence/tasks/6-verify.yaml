@@ -1,0 +1,5 @@
+tasks:
+- cephadm.shell:
+    mon.a:
+      - ceph fs dump
+- fs.post_upgrade_checks:

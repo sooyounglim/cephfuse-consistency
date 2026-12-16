@@ -1,0 +1,88 @@
+diff -ruN d1/src/client/Client.cc d2/src/client/Client.cc
+--- a/src/client/Client.cc	2026-11-30 19:10:46.756693354 +0000
++++ b/src/client/Client.cc	2026-11-30 19:10:46.757778775 +0000
+@@ -4494,8 +4494,10 @@
+ 
+   if (ino_invalidate_cb) {
+     // consistency monitor: a full-file invalidation covers every fill so far
+-    if (off == 0 && len == 0)
++    if (off == 0 && len == 0) {
+       in->kc_inval_gen = in->kc_fill_gen;
++      in->kc_nofc_since_inval = false;
++    }
+     // we queue the invalidate, which calls the callback and decrements the ref
+     async_ino_invalidator.queue(new C_Client_CacheInvalidate(this, in, off, len));
+   }
+@@ -4506,7 +4508,9 @@
+ //
+ // Invariant: file data the kernel may serve from its page cache must stay
+ // covered by a valid Fc. ceph-fuse cannot see reads the kernel answers from
+-// its cache, so the monitor checks the two moments at which coverage ends:
++// its cache, so the monitor checks the moments at which coverage ends:
++//   I0  the client hands data to the kernel while it holds no Fc (logged once
++//       per inode until the next full invalidation is scheduled);
+ //   I1  the client releases Fc on an inode whose data it handed to the kernel
+ //       since the last full invalidation it scheduled;
+ //   I2  a session lease lapses while such an inode is still uncovered.
+@@ -4529,6 +4533,16 @@
+   int issued = in->caps_issued();
+   if (!(issued & (CEPH_CAP_FILE_CACHE | CEPH_CAP_FILE_LAZYIO))) {
+     ++in->kc_fills_without_fc;
++    if (!in->kc_nofc_since_inval) {
++      // first uncovered fill since the last scheduled full invalidation
++      in->kc_nofc_since_inval = true;
++      ++chk_i0_violations;
++      ldout(cct, 1) << "consistency-monitor: I0 violation: " << what
++                    << " handed data of " << in->vino()
++                    << " to the kernel without Fc (fill_gen " << in->kc_fill_gen
++                    << ", issued " << ccap_string(issued)
++                    << "); total I0 " << chk_i0_violations << dendl;
++    }
+     ldout(cct, 5) << "consistency-monitor: fill without Fc (" << what << ") "
+                   << in->vino() << " fill_gen " << in->kc_fill_gen
+                   << " issued " << ccap_string(issued) << dendl;
+diff -ruN d1/src/client/Client.h d2/src/client/Client.h
+--- a/src/client/Client.h	2026-11-30 19:10:46.756670100 +0000
++++ b/src/client/Client.h	2026-11-30 19:10:46.757751884 +0000
+@@ -822,6 +822,7 @@
+   void _chk_on_fc_release(Inode *in);
+   void _chk_on_inval_done(vinodeno_t vino, uint64_t gen);
+   void _chk_check_leases();
++  uint64_t chk_i0_violations = 0;
+   uint64_t chk_i1_violations = 0;
+   uint64_t chk_i1_async = 0;
+   uint64_t chk_i2_violations = 0;
+diff -ruN d1/src/client/Inode.h d2/src/client/Inode.h
+--- a/src/client/Inode.h	2026-11-30 19:10:46.756647831 +0000
++++ b/src/client/Inode.h	2026-11-30 19:10:46.757736199 +0000
+@@ -224,11 +224,13 @@
+   // write-through writes. kc_inval_gen and kc_inval_done_gen hold the fill
+   // generation covered by the last full-file invalidation that was scheduled,
+   // and that completed. The kernel may hold uncovered data while
+-  // kc_fill_gen > kc_inval_gen.
++  // kc_fill_gen > kc_inval_gen. kc_nofc_since_inval is set by the first fill
++  // without Fc after the last scheduled full invalidation (check I0).
+   uint64_t kc_fill_gen = 0;
+   uint64_t kc_inval_gen = 0;
+   uint64_t kc_inval_done_gen = 0;
+   uint64_t kc_fills_without_fc = 0;
++  bool kc_nofc_since_inval = false;
+   int snap_caps = 0;
+   int snap_cap_refs = 0;
+   xlist<Inode*>::item delay_cap_item, dirty_cap_item, flushing_cap_item;
+diff -ruN d1/src/common/options/mds-client.yaml.in d2/src/common/options/mds-client.yaml.in
+--- a/src/common/options/mds-client.yaml.in	2026-11-30 19:10:46.756813391 +0000
++++ b/src/common/options/mds-client.yaml.in	2026-11-30 19:10:46.757906706 +0000
+@@ -251,9 +251,10 @@
+   default: false
+   services:
+   - mds_client
+-  desc: log violations of the kernel page cache coverage invariants (I1, I2)
++  desc: log violations of the kernel page cache coverage invariants (I0, I1, I2)
+   long_desc: ceph-fuse only, with the kernel page cache on (fuse_use_invalidate_cb
+-    true, fuse_disable_pagecache false). I1 is logged when the client releases Fc
++    true, fuse_disable_pagecache false). I0 is logged when the client hands file
++    data to the kernel without holding Fc. I1 is logged when the client releases Fc
+     on an inode whose data it handed to the kernel since the last invalidation it
+     scheduled. I2 is logged when a session lease lapses while such an inode is
+     still uncovered. The monitor only logs; it changes no behaviour.
